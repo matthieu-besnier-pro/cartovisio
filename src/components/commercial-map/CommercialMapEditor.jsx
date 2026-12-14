@@ -23,6 +23,27 @@ import ChatbotPanel from './ChatbotPanel';
 
 const DEFAULT_STYLE = { fillOpacity: 0.65, dimOpacity: 0.06, borderWeight: 0.6, borderColor: '#ffffff', borderOpacity: 0.85, bordersOn: true };
 
+// Route a file to the right parser based on its extension.
+async function parseImportFile(file, codeType, onLog) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  if (['html', 'htm', 'xhtml'].includes(ext)) return processHtmlFile(file, onLog);
+  if (['xlsx', 'xls', 'csv', 'tsv'].includes(ext)) {
+    let f = file;
+    if (ext === 'csv' || ext === 'tsv') {
+      const txt = await file.text();
+      const semi = (txt.match(/;/g) || []).length;
+      const comma = (txt.match(/,/g) || []).length;
+      if (semi > comma) f = new File([txt.replace(/;/g, ',')], file.name, { type: 'text/csv' });
+    }
+    return processExcelFile(f, codeType, onLog);
+  }
+  if (['json', 'geojson'].includes(ext)) return processJsonFile(file, onLog);
+  if (ext === 'kml') return processKmlFile(file, onLog);
+  if (ext === 'kmz') return processKmzFile(file, onLog);
+  if (ext === 'gpx') return processGpxFile(file, onLog);
+  throw new Error('Format non supporté : .' + ext);
+}
+
 export default function CommercialMapEditor({ record, readOnly = false, serializeOnly = false, onSave }) {
   const { toast } = useToast();
   const containerRef = useRef(null);
@@ -614,52 +635,55 @@ export default function CommercialMapEditor({ record, readOnly = false, serializ
     setSearchResults(res);
   }, [searchQuery]);
 
-  const handleImport = async (file, codeType) => {
+  // Import one or several files at once. Each file that carries sectors
+  // becomes its own layer; markers from all files are merged. Commune
+  // geometry is fetched once for the union of the departments.
+  const handleImport = async (fileList, codeType) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length) return;
     setLoading(true);
     setImportLog([]);
-    try {
-      const onLog = (msg, type) => setImportLog(prev => [...prev, { msg, type }]);
-      const ext = (file.name.split('.').pop() || '').toLowerCase();
-      let res;
-      if (['html', 'htm', 'xhtml'].includes(ext)) {
-        res = await processHtmlFile(file, onLog);
-      } else if (['xlsx', 'xls', 'csv', 'tsv'].includes(ext)) {
-        let f = file;
-        if (ext === 'csv' || ext === 'tsv') {
-          const txt = await file.text();
-          const semi = (txt.match(/;/g) || []).length;
-          const comma = (txt.match(/,/g) || []).length;
-          if (semi > comma) f = new File([txt.replace(/;/g, ',')], file.name, { type: 'text/csv' });
+    const onLog = (msg, type) => setImportLog(prev => [...prev, { msg, type }]);
+    const newOverlays = [];
+    const allMarkers = [];
+    const allDepts = new Set();
+    let failed = 0;
+
+    for (const file of files) {
+      try {
+        if (files.length > 1) onLog(`── ${file.name} ──`, '');
+        const res = await parseImportFile(file, codeType, onLog);
+        const { name, cV } = res;
+        (res.departments || []).forEach(d => allDepts.add(d));
+        (res.markers || []).forEach(m => allMarkers.push(m));
+        if (Object.keys(cV || {}).length) {
+          const ov = { id: Date.now() + newOverlays.length, name, cV, vColors: {}, opacity: style.fillOpacity, visible: true };
+          ensureOverlayColors(ov);
+          newOverlays.push(ov);
+          onLog(`✅ ${Object.keys(cV).length} communes importées`, 'ok');
         }
-        res = await processExcelFile(f, codeType, onLog);
-      } else if (['json', 'geojson'].includes(ext)) {
-        res = await processJsonFile(file, onLog);
-      } else if (ext === 'kml') {
-        res = await processKmlFile(file, onLog);
-      } else if (ext === 'kmz') {
-        res = await processKmzFile(file, onLog);
-      } else if (ext === 'gpx') {
-        res = await processGpxFile(file, onLog);
-      } else {
-        throw new Error('Format non supporté : .' + ext);
+      } catch (err) {
+        failed++;
+        onLog(`❌ ${file.name} : ${err.message}`, 'err');
       }
-      const { name, cV, departments } = res;
-      const newMarkers = res.markers || [];
-      if (departments.length) onLog(`Chargement de ${departments.length} département(s)...`, '');
-      await Promise.all(departments.map(d => fetchDeptGeo(d, geoDataRef.current, deptLoadedRef.current)));
-      if (newMarkers.length) {
+    }
+
+    try {
+      if (allDepts.size) {
+        onLog(`Chargement de ${allDepts.size} département(s)...`, '');
+        await Promise.all([...allDepts].map(d => fetchDeptGeo(d, geoDataRef.current, deptLoadedRef.current)));
+      }
+      if (allMarkers.length) {
         setMarkers(prev => {
-          const next = [...prev, ...newMarkers];
+          const next = [...prev, ...allMarkers];
           markersRef.current = next;
           setTimeout(renderMarkers, 0);
           return next;
         });
       }
-      if (Object.keys(cV).length) {
-        const newOverlay = { id: Date.now(), name, cV, vColors: {}, opacity: style.fillOpacity, visible: true };
-        ensureOverlayColors(newOverlay);
+      if (newOverlays.length) {
         setOverlaysHist(prev => {
-          const next = [...prev, newOverlay];
+          const next = [...prev, ...newOverlays];
           overlaysRef.current = next;
           setTimeout(() => {
             renderAll();
@@ -670,19 +694,21 @@ export default function CommercialMapEditor({ record, readOnly = false, serializ
           }, 50);
           return next;
         });
-        onLog(`✅ ${Object.keys(cV).length} communes importées`, 'ok');
-      } else if (newMarkers.length) {
+      } else if (allMarkers.length) {
         setTimeout(() => {
           try {
-            const pts = newMarkers.map(mk => [mk.lat, mk.lng]);
+            const pts = allMarkers.map(mk => [mk.lat, mk.lng]);
             if (pts.length) mapRef.current.fitBounds(window.L.latLngBounds(pts), { padding: [50, 50] });
           } catch (e) {}
         }, 60);
       }
+      if (files.length > 1) {
+        onLog(`${files.length - failed}/${files.length} fichier(s) importé(s)`, failed ? 'warn' : 'ok');
+      }
+      if (failed === files.length) {
+        toast({ title: 'Erreur import', description: 'Aucun fichier exploitable', variant: 'destructive' });
+      }
       setSidebarTab('legend');
-    } catch (err) {
-      setImportLog(prev => [...prev, { msg: `❌ ${err.message}`, type: 'err' }]);
-      toast({ title: 'Erreur import', description: err.message, variant: 'destructive' });
     } finally {
       setLoading(false);
     }

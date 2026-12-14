@@ -7,7 +7,10 @@ export default function ImportPanel({ onImport, importLog, loading }) {
   const [dragOver, setDragOver] = useState(false);
   const [codeType, setCodeType] = useState('auto');
 
-  const handleFile = (file) => { if (file) onImport(file, codeType); };
+  const handleFiles = (files) => {
+    const list = Array.from(files || []).filter(Boolean);
+    if (list.length) onImport(list, codeType);
+  };
 
   return (
     <div className="p-3 overflow-y-auto h-full">
@@ -15,14 +18,15 @@ export default function ImportPanel({ onImport, importLog, loading }) {
         onClick={() => fileRef.current?.click()}
         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); }}
+        onDrop={(e) => { e.preventDefault(); setDragOver(false); handleFiles(e.dataTransfer.files); }}
         className={cn(
           'border-2 border-dashed rounded-2xl p-7 text-center cursor-pointer transition-colors',
           dragOver ? 'border-sky-400 bg-sky-500/5' : 'border-slate-700/60 hover:border-slate-600 bg-slate-800/20'
         )}
       >
         <UploadCloud className="w-8 h-8 mx-auto mb-2 text-slate-500" />
-        <p className="text-xs text-slate-400 leading-relaxed">Glissez votre fichier ici<br />ou cliquez pour sélectionner</p>
+        <p className="text-xs text-slate-400 leading-relaxed">Glissez vos fichiers ici<br />ou cliquez pour sélectionner</p>
+        <p className="text-[10px] text-slate-600 mt-1">Plusieurs fichiers acceptés — un calque par fichier</p>
         <p className="text-[11px] text-slate-600 mt-1.5 flex items-center justify-center gap-2">
           <span className="flex items-center gap-1"><FileSpreadsheet className="w-3 h-3" /> Excel</span>
           <span className="text-slate-700">·</span>
@@ -30,8 +34,9 @@ export default function ImportPanel({ onImport, importLog, loading }) {
         </p>
       </div>
       <input
-        ref={fileRef} type="file" accept=".xlsx,.xls,.html,.htm" className="hidden"
-        onChange={(e) => { if (e.target.files[0]) handleFile(e.target.files[0]); e.target.value = ''; }}
+        ref={fileRef} type="file" multiple
+        accept=".xlsx,.xls,.csv,.tsv,.html,.htm,.json,.geojson,.kml,.kmz,.gpx" className="hidden"
+        onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }}
       />
 
       <div className="flex items-center gap-2 mt-3 px-1">
@@ -49,7 +54,7 @@ export default function ImportPanel({ onImport, importLog, loading }) {
       {importLog.length > 0 && (
         <div className="mt-3 bg-black/30 rounded-lg p-2.5 max-h-40 overflow-y-auto font-mono text-[11px] leading-relaxed">
           {importLog.map((entry, i) => (
-            <div key={i} className={entry.type === 'ok' ? 'text-emerald-400' : entry.type === 'err' ? 'text-rose-400' : 'text-slate-400'}>{entry.msg}</div>
+            <div key={i} className={entry.type === 'ok' ? 'text-emerald-400' : entry.type === 'err' ? 'text-rose-400' : entry.type === 'warn' ? 'text-amber-400' : 'text-slate-400'}>{entry.msg}</div>
           ))}
         </div>
       )}
@@ -77,7 +82,7 @@ export default function ImportPanel({ onImport, importLog, loading }) {
         <div className="border-t border-slate-700/40 pt-2">
           <h4 className="text-[11px] text-emerald-400 font-bold uppercase tracking-wider mb-1.5">KML / KMZ / GPX</h4>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Fichiers géographiques de points — les Placemark (KML/KMZ) et waypoints (GPX) sont importés comme marqueurs Pôle Agri.
+            Points : les Placemark (KML/KMZ) et waypoints (GPX) deviennent des marqueurs. Secteurs : un KML/KMZ dont les polygones de communes sont rangés dans un dossier par commercial (code INSEE dans les données) est importé comme calque de secteurs.
           </p>
         </div>
       </div>
