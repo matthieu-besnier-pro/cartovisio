@@ -608,6 +608,73 @@ function parseKmlAddress(pm) {
   if (postalCode && /^\d+$/.test(postalCode) && postalCode.length < 5) postalCode = postalCode.padStart(5, '0');
   return { postalCode, city, address };
 }
+// ── KML sectors (polygons grouped by folder = commercial) ──
+// Google My Maps / QGIS exports carry one polygon per commune, grouped in a
+// folder per salesperson, with the INSEE code in <ExtendedData>. We only need
+// code → salesperson: the commune outlines are fetched from the IGN API as
+// usual, so the (often huge) KML geometry is discarded.
+const INSEE_KEYS = ['insee_com', 'code_com', 'com_code', 'com_current_code', 'code_insee', 'insee'];
+
+function kmlFolderName(pm) {
+  let el = pm.parentElement;
+  while (el) {
+    if (el.tagName === 'Folder') {
+      const nm = el.getElementsByTagName('name')[0]?.textContent?.trim();
+      if (nm) return nm;
+    }
+    el = el.parentElement;
+  }
+  return '';
+}
+
+function kmlDataValue(pm, key) {
+  for (const d of Array.from(pm.getElementsByTagName('Data'))) {
+    if (d.getAttribute('name') === key) {
+      const v = d.getElementsByTagName('value')[0]?.textContent?.trim();
+      if (v) return v;
+    }
+  }
+  for (const d of Array.from(pm.getElementsByTagName('SimpleData'))) {
+    if (d.getAttribute('name') === key) {
+      const v = d.textContent?.trim();
+      if (v) return v;
+    }
+  }
+  return '';
+}
+
+export function extractKmlSectors(text, log) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const cV = {};
+  const perVendor = {};
+  let noCode = 0;
+  for (const pm of Array.from(doc.getElementsByTagName('Placemark'))) {
+    if (!pm.getElementsByTagName('Polygon').length) continue;
+    const vendeur = kmlFolderName(pm);
+    if (!vendeur) continue;
+    let code = '';
+    for (const k of INSEE_KEYS) { code = kmlDataValue(pm, k); if (code) break; }
+    if (!code) {
+      const desc = pm.getElementsByTagName('description')[0]?.textContent || '';
+      const m = desc.match(/insee_com\s*:\s*(2[AB]\d{3}|\d{5})/i);
+      if (m) code = m[1];
+    }
+    code = String(code).trim().toUpperCase();
+    if (/^\d{1,4}$/.test(code)) code = code.padStart(5, '0');
+    if (!/^(2[AB]\d{3}|\d{5})$/.test(code)) { noCode++; continue; }
+    cV[code] = vendeur;
+    perVendor[vendeur] = (perVendor[vendeur] || 0) + 1;
+  }
+  const total = Object.keys(cV).length;
+  if (total && log) {
+    log(`🗺 ${total} communes réparties sur ${Object.keys(perVendor).length} commerciaux`, 'ok');
+    Object.entries(perVendor).sort((a, b) => b[1] - a[1]).forEach(([v, n]) => log(`   ${v} : ${n}`));
+    if (noCode) log(`⚠️ ${noCode} polygone(s) sans code INSEE ignoré(s)`, 'warn');
+  }
+  const departments = [...new Set(Object.keys(cV).map(c => c.slice(0, 2)))];
+  return { cV, departments };
+}
+
 function extractKmlMarkers(text, log) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   const out = [];
@@ -651,10 +718,13 @@ export async function processKmlFile(file, onLog) {
   const log = (m, t) => onLog && onLog(m, t);
   log(`📂 ${file.name}`);
   const text = await file.text();
-  const markers = extractKmlMarkers(text, log);
-  if (!markers.length) throw new Error('Aucun point (Placemark/Point) trouvé dans le KML.');
   const name = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
-  return { name, cV: {}, departments: [], markers };
+  const { cV, departments } = extractKmlSectors(text, log);
+  const markers = extractKmlMarkers(text, log);
+  if (!Object.keys(cV).length && !markers.length) {
+    throw new Error('Aucun secteur (polygone + code INSEE) ni point trouvé dans le KML.');
+  }
+  return { name, cV, departments, markers };
 }
 
 async function inflateRaw(chunk) {
@@ -709,10 +779,13 @@ export async function processKmzFile(file, onLog) {
   const buf = await file.arrayBuffer();
   const kmlText = await extractKmlFromKmz(buf);
   if (!kmlText) throw new Error('Aucun fichier .kml trouvé dans le KMZ.');
-  const markers = extractKmlMarkers(kmlText, log);
-  if (!markers.length) throw new Error('Aucun point trouvé dans le KMZ.');
   const name = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
-  return { name, cV: {}, departments: [], markers };
+  const { cV, departments } = extractKmlSectors(kmlText, log);
+  const markers = extractKmlMarkers(kmlText, log);
+  if (!Object.keys(cV).length && !markers.length) {
+    throw new Error('Aucun secteur (polygone + code INSEE) ni point trouvé dans le KMZ.');
+  }
+  return { name, cV, departments, markers };
 }
 
 export async function processGpxFile(file, onLog) {
