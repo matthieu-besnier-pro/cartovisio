@@ -82,7 +82,7 @@ export default function ImportPanel({ onImport, importLog, loading }) {
         <div className="border-t border-slate-700/40 pt-2">
           <h4 className="text-[11px] text-emerald-400 font-bold uppercase tracking-wider mb-1.5">KML / KMZ / GPX</h4>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Points : les Placemark (KML/KMZ) et waypoints (GPX) deviennent des marqueurs. Secteurs : un KML/KMZ dont les polygones de communes sont rangés dans un dossier par commercial (code INSEE dans les données) est importé comme calque de secteurs.
+            Points : les Placemark (KML/KMZ) et waypoints (GPX) deviennent des marqueurs. Secteurs : les polygones de communes (code INSEE dans les données) deviennent un calque. Le commercial est pris sur le <b>dossier</b> contenant les polygones ; si le fichier n'a pas de dossier, c'est le <b>nom du document</b> ou du fichier qui est utilisé.
           </p>
         </div>
       </div>

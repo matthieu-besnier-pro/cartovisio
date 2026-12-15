@@ -627,6 +627,14 @@ function kmlFolderName(pm) {
   return '';
 }
 
+function kmlDirectChildText(el, tag) {
+  if (!el) return '';
+  for (const c of Array.from(el.children || [])) {
+    if (c.tagName === tag) return (c.textContent || '').trim();
+  }
+  return '';
+}
+
 function kmlDataValue(pm, key) {
   for (const d of Array.from(pm.getElementsByTagName('Data'))) {
     if (d.getAttribute('name') === key) {
@@ -643,14 +651,18 @@ function kmlDataValue(pm, key) {
   return '';
 }
 
-export function extractKmlSectors(text, log) {
+export function extractKmlSectors(text, log, fallbackName) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
+  // Some exports hold a single salesperson's sector with no folders at all:
+  // fall back to the document name, then to the file name.
+  const docName = kmlDirectChildText(doc.getElementsByTagName('Document')[0], 'name');
+  const defaultVendor = (docName || fallbackName || '').trim();
   const cV = {};
   const perVendor = {};
   let noCode = 0;
   for (const pm of Array.from(doc.getElementsByTagName('Placemark'))) {
     if (!pm.getElementsByTagName('Polygon').length) continue;
-    const vendeur = kmlFolderName(pm);
+    const vendeur = kmlFolderName(pm) || defaultVendor;
     if (!vendeur) continue;
     let code = '';
     for (const k of INSEE_KEYS) { code = kmlDataValue(pm, k); if (code) break; }
@@ -719,7 +731,7 @@ export async function processKmlFile(file, onLog) {
   log(`📂 ${file.name}`);
   const text = await file.text();
   const name = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
-  const { cV, departments } = extractKmlSectors(text, log);
+  const { cV, departments } = extractKmlSectors(text, log, name);
   const markers = extractKmlMarkers(text, log);
   if (!Object.keys(cV).length && !markers.length) {
     throw new Error('Aucun secteur (polygone + code INSEE) ni point trouvé dans le KML.');
@@ -780,7 +792,7 @@ export async function processKmzFile(file, onLog) {
   const kmlText = await extractKmlFromKmz(buf);
   if (!kmlText) throw new Error('Aucun fichier .kml trouvé dans le KMZ.');
   const name = file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
-  const { cV, departments } = extractKmlSectors(kmlText, log);
+  const { cV, departments } = extractKmlSectors(kmlText, log, name);
   const markers = extractKmlMarkers(kmlText, log);
   if (!Object.keys(cV).length && !markers.length) {
     throw new Error('Aucun secteur (polygone + code INSEE) ni point trouvé dans le KMZ.');
